@@ -55,6 +55,7 @@ class ApiClient {
     Object? data,
     Map<String, dynamic>? queryParameters,
     Options? options,
+    CancelToken? cancelToken,
   }) async {
     final normalizedPath = _normalizePath(path);
     try {
@@ -62,6 +63,7 @@ class ApiClient {
         normalizedPath,
         data: data,
         queryParameters: queryParameters,
+        cancelToken: cancelToken,
         options: (await _options(options: options)).copyWith(method: method),
       );
       _log(method, normalizedPath, response.statusCode);
@@ -88,16 +90,24 @@ class ApiClient {
       final decoded = response.data;
       final requestPath = response.requestOptions.path.replaceAll('\\', '/');
       final isProfileImageRequest = requestPath.endsWith('profile/image');
+      final responseCode = decoded is Map ? decoded['code'] : null;
       final statusMessage = switch (response.statusCode) {
         401 => 'Your session expired. Please sign in again.',
-        403 => 'You do not have permission to change this profile photo.',
+        403 when isProfileImageRequest =>
+          'You do not have permission to change this profile photo.',
+        403 => 'You do not have permission to perform this action.',
+        404 => 'The requested item could not be found.',
         413 => 'The image is too large. Choose an image smaller than 2 MB.',
-        422 =>
+        422 when isProfileImageRequest =>
           'The selected image is invalid. Choose a JPG, PNG, or WebP image.',
+        422 => 'Some submitted information is invalid. Review the fields and try again.',
         500 =>
           isProfileImageRequest
               ? 'The server could not save the profile photo. Please try again.'
               : 'The server could not complete this request. Please try again.',
+        503 when responseCode == 'database_unavailable' =>
+          'The server cannot connect to its database. Please try again shortly.',
+        503 => 'The server is temporarily unavailable. Please try again shortly.',
         _ => null,
       };
       var message = statusMessage ?? 'Request failed (${response.statusCode}).';
@@ -119,11 +129,16 @@ class ApiClient {
     }
 
     final message = switch (error.type) {
-      DioExceptionType.connectionTimeout ||
-      DioExceptionType.sendTimeout ||
-      DioExceptionType.receiveTimeout => 'The server took too long to respond.',
+      DioExceptionType.connectionTimeout =>
+        'Could not connect before the connection timed out. Check that the server is running and the API URL is correct.',
+      DioExceptionType.sendTimeout =>
+        'The request could not be sent before it timed out. Check your network connection and try again.',
+      DioExceptionType.receiveTimeout =>
+        'The server did not finish responding before the timeout. Please try again.',
       DioExceptionType.connectionError =>
-        'Unable to connect to the server. Check the API URL and network connection.',
+        error.error.toString().toLowerCase().contains('refused')
+            ? 'The server refused the connection. Confirm Laravel is running and reachable at the configured API URL.'
+            : 'Unable to connect to the server. Check the API URL and network connection.',
       DioExceptionType.cancel => 'The request was cancelled.',
       _ => 'Unable to connect to the server.',
     };
@@ -141,24 +156,43 @@ class ApiClient {
   static Future<dynamic> get(
     String path, {
     Map<String, dynamic>? queryParameters,
-  }) => _request('GET', path, queryParameters: queryParameters);
+    CancelToken? cancelToken,
+  }) => _request(
+    'GET',
+    path,
+    queryParameters: queryParameters,
+    cancelToken: cancelToken,
+  );
 
-  static Future<dynamic> post(String path, [Object? body]) =>
-      _request('POST', path, data: body);
+  static Future<dynamic> post(
+    String path, [
+    Object? body,
+    CancelToken? cancelToken,
+  ]) => _request('POST', path, data: body, cancelToken: cancelToken);
 
-  static Future<dynamic> put(String path, [Object? body]) =>
-      _request('PUT', path, data: body);
+  static Future<dynamic> put(
+    String path, [
+    Object? body,
+    CancelToken? cancelToken,
+  ]) => _request('PUT', path, data: body, cancelToken: cancelToken);
 
-  static Future<dynamic> patch(String path, [Object? body]) =>
-      _request('PATCH', path, data: body);
+  static Future<dynamic> patch(
+    String path, [
+    Object? body,
+    CancelToken? cancelToken,
+  ]) => _request('PATCH', path, data: body, cancelToken: cancelToken);
 
-  static Future<dynamic> delete(String path, [Object? body]) =>
-      _request('DELETE', path, data: body);
+  static Future<dynamic> delete(
+    String path, [
+    Object? body,
+    CancelToken? cancelToken,
+  ]) => _request('DELETE', path, data: body, cancelToken: cancelToken);
 
   static Future<dynamic> postMultipart(
     String path, {
     required Map<String, String> fields,
     required Map<String, String> files,
+    CancelToken? cancelToken,
   }) async {
     final formData = FormData.fromMap({
       ...fields,
@@ -173,6 +207,7 @@ class ApiClient {
       path,
       data: formData,
       options: Options(contentType: 'multipart/form-data'),
+      cancelToken: cancelToken,
     );
   }
 }
